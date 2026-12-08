@@ -1,74 +1,82 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+
+// How quickly the large ambient glow catches up to the mouse each frame.
+// 1 = locked to the cursor, lower = more trailing. 0.35 feels smooth without lag.
+const GLOW_EASE = 0.35;
 
 export const CursorSpotlight: React.FC = () => {
   const [isVisible, setIsVisible] = useState(false);
-  const [isPointer, setIsPointer] = useState(false);
-  const cursorRef = useRef<HTMLDivElement | null>(null);
-  const mousePos = useRef({ x: -1000, y: -1000 });
-  const currentPos = useRef({ x: -1000, y: -1000 });
-  const rafId = useRef<number | null>(null);
+  const glowRef = useRef<HTMLDivElement | null>(null);
+  const darkGlowRef = useRef<HTMLDivElement | null>(null);
+  const coreRef = useRef<HTMLDivElement | null>(null);
+  const coreInnerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     // Only enable on devices that have a precise pointer (mouse)
-    const isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
-    if (isTouchDevice) return;
+    if (window.matchMedia('(pointer: coarse)').matches) return;
+
+    const mouse = { x: -1000, y: -1000 };
+    const glow = { x: -1000, y: -1000 };
+    let hasMoved = false;
+    let rafId = 0;
 
     const handleMouseMove = (e: MouseEvent) => {
-      mousePos.current = { x: e.clientX, y: e.clientY };
-      if (!isVisible) setIsVisible(true);
-
-      // Update global CSS variables for any section or card utilizing CSS spotlight
-      document.documentElement.style.setProperty('--cursor-x', `${e.clientX}px`);
-      document.documentElement.style.setProperty('--cursor-y', `${e.clientY}px`);
+      mouse.x = e.clientX;
+      mouse.y = e.clientY;
+      if (!hasMoved) {
+        // Start the glow at the cursor instead of sliding in from off-screen
+        glow.x = mouse.x;
+        glow.y = mouse.y;
+        hasMoved = true;
+        setIsVisible(true);
+      }
     };
 
-    const handleMouseLeave = () => {
-      setIsVisible(false);
-    };
+    const handleMouseLeave = () => setIsVisible(false);
+    const handleMouseEnter = () => setIsVisible(true);
 
-    const handleMouseEnter = () => {
-      setIsVisible(true);
-    };
-
-    // Check if hovering over interactive elements (buttons, links, inputs)
+    // Grow the core highlight over interactive elements (no React re-render)
     const handleMouseOver = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.closest('button') || target.closest('a') || target.closest('input') || target.closest('textarea') || target.closest('[role="button"]'))) {
-        setIsPointer(true);
-      } else {
-        setIsPointer(false);
+      const interactive = !!target?.closest('button, a, input, textarea, [role="button"]');
+      if (coreInnerRef.current) {
+        coreInnerRef.current.style.transform = interactive ? 'scale(1.25)' : 'scale(1)';
       }
+    };
+
+    const animate = () => {
+      glow.x += (mouse.x - glow.x) * GLOW_EASE;
+      glow.y += (mouse.y - glow.y) * GLOW_EASE;
+
+      const glowTransform = `translate3d(${glow.x}px, ${glow.y}px, 0)`;
+      if (glowRef.current) glowRef.current.style.transform = glowTransform;
+      if (darkGlowRef.current) darkGlowRef.current.style.transform = glowTransform;
+      if (coreRef.current) {
+        coreRef.current.style.transform = `translate3d(${mouse.x}px, ${mouse.y}px, 0)`;
+      }
+
+      // Update global CSS variables once per frame for card/section spotlights
+      const root = document.documentElement.style;
+      root.setProperty('--cursor-x', `${mouse.x}px`);
+      root.setProperty('--cursor-y', `${mouse.y}px`);
+
+      rafId = requestAnimationFrame(animate);
     };
 
     window.addEventListener('mousemove', handleMouseMove, { passive: true });
+    window.addEventListener('mouseover', handleMouseOver, { passive: true });
     document.addEventListener('mouseleave', handleMouseLeave);
     document.addEventListener('mouseenter', handleMouseEnter);
-    window.addEventListener('mouseover', handleMouseOver, { passive: true });
-
-    // Smooth animation loop for the hovering spotlight
-    const animate = () => {
-      // Linear interpolation (lerp) for smooth trailing light
-      const ease = 0.15;
-      currentPos.current.x += (mousePos.current.x - currentPos.current.x) * ease;
-      currentPos.current.y += (mousePos.current.y - currentPos.current.y) * ease;
-
-      if (cursorRef.current) {
-        cursorRef.current.style.transform = `translate3d(${currentPos.current.x}px, ${currentPos.current.y}px, 0)`;
-      }
-
-      rafId.current = requestAnimationFrame(animate);
-    };
-
-    rafId.current = requestAnimationFrame(animate);
+    rafId = requestAnimationFrame(animate);
 
     return () => {
       window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseover', handleMouseOver);
       document.removeEventListener('mouseleave', handleMouseLeave);
       document.removeEventListener('mouseenter', handleMouseEnter);
-      window.removeEventListener('mouseover', handleMouseOver);
-      if (rafId.current) cancelAnimationFrame(rafId.current);
+      cancelAnimationFrame(rafId);
     };
-  }, [isVisible]);
+  }, []);
 
   return (
     <div
@@ -77,9 +85,9 @@ export const CursorSpotlight: React.FC = () => {
       }`}
       aria-hidden="true"
     >
-      {/* Smoothly trailing large ambient hovering spotlight */}
+      {/* Large ambient spotlight, trails the cursor slightly */}
       <div
-        ref={cursorRef}
+        ref={glowRef}
         className="absolute -top-[300px] -left-[300px] w-[600px] h-[600px] rounded-full will-change-transform"
         style={{
           background: 'radial-gradient(circle, rgba(244, 114, 182, 0.14) 0%, rgba(251, 113, 133, 0.08) 30%, rgba(244, 114, 182, 0.02) 60%, transparent 75%)',
@@ -88,23 +96,26 @@ export const CursorSpotlight: React.FC = () => {
 
       {/* Dark mode intense ambient glow */}
       <div
+        ref={darkGlowRef}
         className="hidden dark:block absolute -top-[300px] -left-[300px] w-[600px] h-[600px] rounded-full will-change-transform"
         style={{
-          transform: `translate3d(${currentPos.current.x}px, ${currentPos.current.y}px, 0)`,
           background: 'radial-gradient(circle, rgba(244, 114, 182, 0.18) 0%, rgba(236, 72, 153, 0.09) 35%, rgba(219, 39, 119, 0.03) 65%, transparent 75%)',
         }}
       />
 
-      {/* Subtle core highlight near cursor */}
+      {/* Core highlight, locked to the cursor. Outer div moves, inner div scales. */}
       <div
-        className={`absolute -top-[100px] -left-[100px] w-[200px] h-[200px] rounded-full blur-xl transition-transform duration-150 will-change-transform ${
-          isPointer ? 'scale-125' : 'scale-100'
-        }`}
-        style={{
-          transform: `translate3d(${mousePos.current.x}px, ${mousePos.current.y}px, 0)`,
-          background: 'radial-gradient(circle, rgba(244, 114, 182, 0.25) 0%, rgba(251, 207, 232, 0.1) 40%, transparent 70%)',
-        }}
-      />
+        ref={coreRef}
+        className="absolute -top-[100px] -left-[100px] w-[200px] h-[200px] will-change-transform"
+      >
+        <div
+          ref={coreInnerRef}
+          className="w-full h-full rounded-full blur-xl transition-transform duration-150"
+          style={{
+            background: 'radial-gradient(circle, rgba(244, 114, 182, 0.25) 0%, rgba(251, 207, 232, 0.1) 40%, transparent 70%)',
+          }}
+        />
+      </div>
     </div>
   );
 };
